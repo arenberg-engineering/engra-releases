@@ -58,8 +58,8 @@ SINGLES = (
 VERSION_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
 _COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}", re.ASCII)
 _HEX64_RE = re.compile(r"[0-9a-f]{64}", re.ASCII)
-# ASCII [A-Za-z0-9._-] segments, never starting with '.' or '-' (rejects '.', '..', dotfiles, leading '-').
-_INTERNAL_SEG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*", re.ASCII)
+# ASCII [A-Za-z0-9.+_-] segments, never starting with '.', '-', or '+' (rejects '.', '..', dotfiles, leading '-'/'+').
+_INTERNAL_SEG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9.+_-]*", re.ASCII)
 _FORBIDDEN_INTERNAL_SUFFIXES = (
     ".py",
     ".pyc",
@@ -838,6 +838,7 @@ def _write_valid_bundle(d: Path, version: str, *, onedir: bool = False) -> None:
                 files["_internal/_cffi_backend.cpython-311-darwin.so"] = b"macho"
             else:
                 files["_internal/libpython3.11.so.1.0"] = b"\x7fELFso"
+                files["_internal/libstdc++.so.6"] = b"ELFso"
                 files["_internal/_cffi_backend.cpython-311-linux.so"] = b"\x7fELFso"
         if p.startswith("windows"):
             with zipfile.ZipFile(d / f"{root}.zip", "w") as zf:
