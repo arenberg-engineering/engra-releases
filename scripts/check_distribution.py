@@ -152,10 +152,25 @@ def scan_bytes(label: str, data: bytes) -> None:
             raise Reject(f"{label}: contains a {what}")
 
 
-def _valid_internal_rel(rel: str) -> bool:
+_ALLOWED_INTERNAL_SUBDIRS = frozenset({".dylibs"})
+
+
+def _valid_internal_rel(rel: str, *, allow_nested_subdir_leaf: bool = False) -> bool:
     if not rel or not rel.isascii():
         return False
-    return all(_INTERNAL_SEG_RE.fullmatch(seg) is not None for seg in rel.split("/"))
+    segs = rel.split("/")
+    for idx, seg in enumerate(segs[:-1]):
+        if _INTERNAL_SEG_RE.fullmatch(seg) is not None:
+            continue
+        if idx > 0 and seg in _ALLOWED_INTERNAL_SUBDIRS:
+            continue
+        return False
+    leaf = segs[-1]
+    if _INTERNAL_SEG_RE.fullmatch(leaf) is not None:
+        return True
+    if allow_nested_subdir_leaf and len(segs) > 1 and leaf in _ALLOWED_INTERNAL_SUBDIRS:
+        return True
+    return False
 
 
 def _check_member_name(
@@ -169,7 +184,7 @@ def _check_member_name(
         if trimmed in (root, f"{root}/_internal"):
             return False
         if trimmed.startswith(internal_prefix) and _valid_internal_rel(
-            trimmed[len(internal_prefix) :]
+            trimmed[len(internal_prefix) :], allow_nested_subdir_leaf=True
         ):
             return False
         raise Reject(f"{archive}: unexpected directory {name!r}")
@@ -199,8 +214,14 @@ def _check_tar_symlink(archive: str, member: tarfile.TarInfo, root: str) -> None
             f"{archive}: invalid symlink target {linkname!r} for {member.name!r}"
         )
     segs = linkname.split("/")
-    if not all(
-        seg == ".." or _INTERNAL_SEG_RE.fullmatch(seg) is not None for seg in segs
+    if not (
+        all(
+            seg == ".."
+            or seg in _ALLOWED_INTERNAL_SUBDIRS
+            or _INTERNAL_SEG_RE.fullmatch(seg) is not None
+            for seg in segs[:-1]
+        )
+        and (segs[-1] == ".." or _INTERNAL_SEG_RE.fullmatch(segs[-1]) is not None)
     ):
         raise Reject(
             f"{archive}: invalid symlink target {linkname!r} for {member.name!r}"
@@ -835,6 +856,7 @@ def _write_valid_bundle(d: Path, version: str, *, onedir: bool = False) -> None:
             elif p.startswith("macos"):
                 files["_internal/libpython3.11.dylib"] = b"\xcf\xfa\xed\xfedylib"
                 files["_internal/Python.framework/Versions/3.11/Python"] = b"macho"
+                files["_internal/PIL/.dylibs/libpng16.16.dylib"] = b"macho"
                 files["_internal/_cffi_backend.cpython-311-darwin.so"] = b"macho"
             else:
                 files["_internal/libpython3.11.so.1.0"] = b"\x7fELFso"
@@ -847,7 +869,18 @@ def _write_valid_bundle(d: Path, version: str, *, onedir: bool = False) -> None:
         else:
             with tarfile.open(d / f"{root}.tar.gz", "w:gz") as tf:
                 if onedir:
-                    for dir_rel in ("", "/_internal", "/_internal/certifi"):
+                    extra_dirs = (
+                        (
+                            "",
+                            "/_internal",
+                            "/_internal/certifi",
+                            "/_internal/PIL",
+                            "/_internal/PIL/.dylibs",
+                        )
+                        if p.startswith("macos")
+                        else ("", "/_internal", "/_internal/certifi")
+                    )
+                    for dir_rel in extra_dirs:
                         dinfo = tarfile.TarInfo(f"{root}{dir_rel}")
                         dinfo.type = tarfile.DIRTYPE
                         dinfo.mode = 0o755
@@ -866,6 +899,10 @@ def _write_valid_bundle(d: Path, version: str, *, onedir: bool = False) -> None:
                         (
                             "_internal/Python.framework/Python",
                             "Versions/Current/Python",
+                        ),
+                        (
+                            "_internal/libpng16.16.dylib",
+                            "PIL/.dylibs/libpng16.16.dylib",
                         ),
                     ):
                         sinfo = tarfile.TarInfo(f"{root}/{link_rel}")
